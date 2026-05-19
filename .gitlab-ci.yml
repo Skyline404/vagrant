@@ -1,0 +1,662 @@
+---
+
+.script-git-submodule: &script-git-submodule
+  - |
+    git submodule sync --recursive
+    git submodule update --init --recursive
+
+.script-linters: &script-linters
+  - |
+    flake8
+    yamllint .
+    ansible-lint
+
+.script-modprobe: &script-modprobe
+  - |
+    if [[ "$_PROVIDER" =~ libvirt ]]; then
+      sudo modprobe -r --remove-holders vboxdrv || true
+      sudo modprobe kvm || true
+      sudo modprobe kvm_intel || true
+      sudo modprobe kvm_amd || true
+    fi
+    if [[ "$_PROVIDER" =~ virtualbox ]]; then
+      sudo modprobe -r --remove-holders kvm || true
+      sudo modprobe vboxdrv || true
+      sudo modprobe vboxnetadp || true
+      sudo modprobe vboxnetflt || true
+    fi
+
+.script-bootstrap-python: &script-bootstrap-python
+  - |
+    if ! [[ -x "$(command -v pipx)" && -x "$(command -v flake8)" && -x "$(command -v yamllint)" ]]; then
+      export DEBIAN_FRONTEND="noninteractive"
+      printf "Components:\nEnabled: yes\nX-Repolib-Name: alvistack\nSigned-By: /etc/apt/keyrings/home-alvistack.asc\nSuites: /\nTypes: deb\nURIs: http://downloadcontent.opensuse.org/repositories/home:/alvistack/xUbuntu_24.04\n" | sudo tee /etc/apt/sources.list.d/home-alvistack.sources > /dev/null
+      curl -fsSL https://downloadcontent.opensuse.org/repositories/home:alvistack/xUbuntu_24.04/Release.key | sudo tee /etc/apt/keyrings/home-alvistack.asc > /dev/null
+      sudo -E apt-get update
+      sudo -E apt-get install -y bzip2 ca-certificates curl flake8 gcc gnupg gzip iproute2 pipx procps python3 python3-apt python3-cryptography python3-flake8 python3-jmespath python3-lxml python3-netaddr python3-pip python3-setuptools python3-venv python3-virtualenv python3-wheel sudo tar unzip xz-utils yamllint zip
+    fi
+    sh -x -c "python3 --version"
+    sh -x -c "pipx --version"
+    sh -x -c "flake8 --version"
+    sh -x -c "yamllint --version"
+
+.script-bootstrap-ansible: &script-bootstrap-ansible
+  - |
+    if ! [[ -x "$(command -v ansible)" && -x "$(command -v ansible-lint)" ]]; then
+      export DEBIAN_FRONTEND="noninteractive"
+      printf "Components:\nEnabled: yes\nX-Repolib-Name: alvistack\nSigned-By: /etc/apt/keyrings/home-alvistack.asc\nSuites: /\nTypes: deb\nURIs: http://downloadcontent.opensuse.org/repositories/home:/alvistack/xUbuntu_24.04\n" | sudo tee /etc/apt/sources.list.d/home-alvistack.sources > /dev/null
+      curl -fsSL https://downloadcontent.opensuse.org/repositories/home:alvistack/xUbuntu_24.04/Release.key | sudo tee /etc/apt/keyrings/home-alvistack.asc > /dev/null
+      sudo -E apt-get update
+      sudo -E apt-get install -y ansible ansible-lint python3-docker python3-netaddr python3-vagrant
+    fi
+    sh -x -c "ansible --version"
+    sh -x -c "ansible-lint --version"
+
+.script-bootstrap-molecule: &script-bootstrap-molecule
+  - |
+    if ! [[ -x "$(command -v molecule)" ]]; then
+      export DEBIAN_FRONTEND="noninteractive"
+      printf "Components:\nEnabled: yes\nX-Repolib-Name: alvistack\nSigned-By: /etc/apt/keyrings/home-alvistack.asc\nSuites: /\nTypes: deb\nURIs: http://downloadcontent.opensuse.org/repositories/home:/alvistack/xUbuntu_24.04\n" | sudo tee /etc/apt/sources.list.d/home-alvistack.sources > /dev/null
+      curl -fsSL https://downloadcontent.opensuse.org/repositories/home:alvistack/xUbuntu_24.04/Release.key | sudo tee /etc/apt/keyrings/home-alvistack.asc > /dev/null
+      sudo -E apt-get update
+      sudo -E apt-get install -y python3-molecule python3-molecule-plugins
+    fi
+    sh -x -c "molecule --version"
+
+.script-bootstrap-libvirt: &script-bootstrap-libvirt
+  - |
+    if ! [[ -x "$(command -v qemu-system-x86_64)" ]]; then
+      export DEBIAN_FRONTEND="noninteractive"
+      printf "Components:\nEnabled: yes\nX-Repolib-Name: alvistack\nSigned-By: /etc/apt/keyrings/home-alvistack.asc\nSuites: /\nTypes: deb\nURIs: http://downloadcontent.opensuse.org/repositories/home:/alvistack/xUbuntu_24.04\n" | sudo tee /etc/apt/sources.list.d/home-alvistack.sources > /dev/null
+      curl -fsSL https://downloadcontent.opensuse.org/repositories/home:alvistack/xUbuntu_24.04/Release.key | sudo tee /etc/apt/keyrings/home-alvistack.asc > /dev/null
+      sudo -E apt-get update
+      sudo -E apt-get install -y binutils bridge-utils dnsmasq-base ebtables gcc libarchive-tools libguestfs-tools libvirt-clients libvirt-daemon-system libvirt-dev make qemu-system qemu-utils ruby-dev virt-manager
+    fi
+    sudo systemctl start libvirtd.service
+    sh -x -c "sudo systemctl status --no-pager libvirtd.service"
+    sh -x -c "qemu-system-x86_64 --version"
+    sh -x -c "virsh --version"
+
+.script-bootstrap-virtualbox: &script-bootstrap-virtualbox
+  - |
+    if ! [[ -x "$(command -v VBoxManage)" ]]; then
+      export DEBIAN_FRONTEND="noninteractive"
+      printf "Architectures: amd64\nComponents: contrib\nEnabled: yes\nX-Repolib-Name: virtualbox\nSigned-By: /etc/apt/keyrings/virtualbox.asc\nSuites: noble\nTypes: deb\nURIs: http://download.virtualbox.org/virtualbox/debian\n" | sudo tee /etc/apt/sources.list.d/virtualbox.sources > /dev/null
+      curl -fsSL https://www.virtualbox.org/download/oracle_vbox_2016.asc | sudo tee /etc/apt/keyrings/virtualbox.asc > /dev/null
+      sudo -E apt-get update
+      curl -skL -O http://archive.ubuntu.com/ubuntu/pool/main/libv/libvpx/libvpx7_1.12.0-1ubuntu2_amd64.deb
+      sudo dpkg -i libvpx7_1.12.0-1ubuntu2_amd64.deb
+      sudo -E apt-get install -y virtualbox-7.0
+      export VERSION="$(VBoxManage --version | sed 's/^\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/g')"
+      curl -skL -O https://download.virtualbox.org/virtualbox/$VERSION/Oracle_VM_VirtualBox_Extension_Pack-$VERSION.vbox-extpack
+      echo "y" | sudo VBoxManage extpack install Oracle_VM_VirtualBox_Extension_Pack-$VERSION.vbox-extpack --replace
+      rm -rf Oracle_VM_VirtualBox_Extension_Pack-$VERSION.vbox-extpack
+    fi
+    echo 3 | sudo tee /proc/sys/vm/drop_caches
+    sudo systemctl start vboxdrv.service
+    sh -x -c "sudo systemctl status --no-pager vboxdrv.service"
+    sh -x -c "VBoxManage --version"
+
+.script-bootstrap-vagrant: &script-bootstrap-vagrant
+  - |
+    if ! [[ -x "$(command -v hcp)" && -x "$(command -v vagrant)" ]]; then
+      export DEBIAN_FRONTEND="noninteractive"
+      printf "Components:\nEnabled: yes\nX-Repolib-Name: alvistack\nSigned-By: /etc/apt/keyrings/home-alvistack.asc\nSuites: /\nTypes: deb\nURIs: http://downloadcontent.opensuse.org/repositories/home:/alvistack/xUbuntu_24.04\n" | sudo tee /etc/apt/sources.list.d/home-alvistack.sources > /dev/null
+      curl -fsSL https://downloadcontent.opensuse.org/repositories/home:alvistack/xUbuntu_24.04/Release.key | sudo tee /etc/apt/keyrings/home-alvistack.asc > /dev/null
+      sudo -E apt-get update
+      sudo -E apt-get install -y hcp vagrant
+      vagrant plugin install vagrant-libvirt
+    fi
+    sh -x -c "hcp version"
+    sh -x -c "vagrant --version"
+    sh -x -c "vagrant plugin list"
+
+.script-bootstrap-packer: &script-bootstrap-packer
+  - |
+    if ! [[ -x "$(command -v packer)" ]]; then
+      export DEBIAN_FRONTEND="noninteractive"
+      printf "Components:\nEnabled: yes\nX-Repolib-Name: alvistack\nSigned-By: /etc/apt/keyrings/home-alvistack.asc\nSuites: /\nTypes: deb\nURIs: http://downloadcontent.opensuse.org/repositories/home:/alvistack/xUbuntu_24.04\n" | sudo tee /etc/apt/sources.list.d/home-alvistack.sources > /dev/null
+      curl -fsSL https://downloadcontent.opensuse.org/repositories/home:alvistack/xUbuntu_24.04/Release.key | sudo tee /etc/apt/keyrings/home-alvistack.asc > /dev/null
+      sudo -E apt-get update
+      sudo -E apt-get install -y packer packer-plugin-libvirt
+    fi
+    sh -x -c "packer --version"
+
+.script-packer-build: &script-packer-build
+  - |
+    cd $CI_PROJECT_DIR/packer/$_BOX-$_PROVIDER
+    sudo -E packer build packer.json
+
+.script-vagrant-box-add: &script-vagrant-box-add
+  - |
+    export _REGISTRY="$CI_PROJECT_NAMESPACE"
+    sudo -E umount /home/vagrant/.vagrant.d/boxes
+    sudo -E vagrant box add \
+      --name $_REGISTRY/$_BOX \
+      --provider $_PROVIDER \
+      $CI_PROJECT_DIR/packer/$_BOX-$_PROVIDER/output-vagrant/package.box
+
+.script-molecule-test: &script-molecule-test
+  - |
+    export _MOLECULE_INSTANCE_NAME="$(pwgen -1AB 12)"
+    sudo -E molecule test -s $_BOX-$_PROVIDER
+
+.script-vagrant-cloud-provider-upload: &script-vagrant-cloud-provider-upload
+  - |
+    if [[ -n "$CI_COMMIT_TAG" ]] && [[ "$CI_COMMIT_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+      export _VERSION="$CI_COMMIT_TAG"
+    elif [[ -n "$CI_COMMIT_BRANCH" ]] && [[ "$CI_COMMIT_BRANCH" =~ master ]]; then
+      export _VERSION="$(date +%Y%m%d).0.0"
+    else
+      exit 0
+    fi
+    sudo -E hcp auth login --client-id=$HCP_CLIENT_ID --client-secret=$HCP_CLIENT_SECRET
+    export _HCP_ACCESS_TOKEN="$(sudo -E hcp auth print-access-token)"
+    cd $CI_PROJECT_DIR/packer/$_BOX-$_PROVIDER
+    export _REGISTRY="$CI_PROJECT_NAMESPACE"
+    export _CHECKSUM="$(sha256sum output-vagrant/package.box | awk '{ print $1 }')"
+    curl -skL \
+      --request POST \
+      --header "Content-Type: application/json" \
+      --header "Authorization: Bearer $_HCP_ACCESS_TOKEN" \
+      --data "{ \"name\": \"$_BOX\", \"is_private\": false }" \
+      https://api.cloud.hashicorp.com/vagrant/2022-09-30/registry/$_REGISTRY/boxes | jq .
+    curl -skL \
+      --request POST \
+      --header "Content-Type: application/json" \
+      --header "Authorization: Bearer $_HCP_ACCESS_TOKEN" \
+      --data "{ \"name\": \"$_VERSION\" }" \
+      https://api.cloud.hashicorp.com/vagrant/2022-09-30/registry/$_REGISTRY/box/$_BOX/versions | jq .
+    curl -skL \
+      --request POST \
+      --header "Content-Type: application/json" \
+      --header "Authorization: Bearer $_HCP_ACCESS_TOKEN" \
+      --data "{ \"name\": \"$_PROVIDER\" }" \
+      https://api.cloud.hashicorp.com/vagrant/2022-09-30/registry/$_REGISTRY/box/$_BOX/version/$_VERSION/providers | jq .
+    curl -skL \
+      --request DELETE \
+      --header "Content-Type: application/json" \
+      --header "Authorization: Bearer $_HCP_ACCESS_TOKEN" \
+      https://api.cloud.hashicorp.com/vagrant/2022-09-30/registry/$_REGISTRY/box/$_BOX/version/$_VERSION/provider/$_PROVIDER/architecture/$_ARCHITECTURE | jq .
+    curl -skL \
+      --request POST \
+      --header "Content-Type: application/json" \
+      --header "Authorization: Bearer $_HCP_ACCESS_TOKEN" \
+      --data "{ \"architecture_type\": \"$_ARCHITECTURE\" }" \
+      https://api.cloud.hashicorp.com/vagrant/2022-09-30/registry/$_REGISTRY/box/$_BOX/version/$_VERSION/provider/$_PROVIDER/architectures | jq .
+    _UPLOAD_PATH=$(curl -skL \
+      --request GET \
+      --header "Authorization: Bearer $_HCP_ACCESS_TOKEN" \
+      https://api.cloud.hashicorp.com/vagrant/2022-09-30/registry/$_REGISTRY/box/$_BOX/version/$_VERSION/provider/$_PROVIDER/architecture/$_ARCHITECTURE/upload | jq -r .url)
+    curl -skL \
+      --request PUT \
+      --header "Connection: keep-alive" \
+      --upload-file output-vagrant/package.box \
+      $_UPLOAD_PATH | jq .
+    curl -skL \
+      --request PUT \
+      --header "Authorization: Bearer $_HCP_ACCESS_TOKEN" \
+      https://api.cloud.hashicorp.com/vagrant/2022-09-30/registry/$_REGISTRY/box/$_BOX/version/$_VERSION/release | jq .
+
+.job-packer-build: &job-packer-build
+  script:
+    - *script-bootstrap-python
+    - *script-bootstrap-ansible
+    - *script-bootstrap-libvirt
+    - *script-bootstrap-virtualbox
+    - *script-bootstrap-vagrant
+    - *script-bootstrap-packer
+    - *script-packer-build
+
+.job-molecule-test: &job-molecule-test
+  script:
+    - *script-bootstrap-python
+    - *script-bootstrap-ansible
+    - *script-bootstrap-molecule
+    - *script-bootstrap-libvirt
+    - *script-bootstrap-virtualbox
+    - *script-bootstrap-vagrant
+    - *script-vagrant-box-add
+    - *script-molecule-test
+
+.job-vagrant-cloud-provider-upload: &job-vagrant-cloud-provider-upload
+  script:
+    - *script-bootstrap-vagrant
+    - *script-vagrant-cloud-provider-upload
+
+default:
+  before_script:
+    - *script-git-submodule
+    - *script-linters
+    - *script-modprobe
+  retry: 2
+
+build:ubuntu-26.04-libvirt:
+  <<: *job-packer-build
+  stage: build
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-26.04-libvirt
+    paths:
+      - packer/*/output-vagrant
+  variables:
+    _BOX: ubuntu-26.04
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+
+test:ubuntu-26.04-libvirt:
+  <<: *job-molecule-test
+  stage: test
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-26.04-libvirt
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-26.04
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-26.04-libvirt
+
+deploy:ubuntu-26.04-libvirt:
+  <<: *job-vagrant-cloud-provider-upload
+  stage: deploy
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-26.04-libvirt
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-26.04
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+  needs:
+    - test:ubuntu-26.04-libvirt
+
+build:ubuntu-26.04-virtualbox:
+  <<: *job-packer-build
+  stage: build
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-26.04-virtualbox
+    paths:
+      - packer/*/output-vagrant
+  variables:
+    _BOX: ubuntu-26.04
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-26.04-libvirt
+
+test:ubuntu-26.04-virtualbox:
+  <<: *job-molecule-test
+  stage: test
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-26.04-virtualbox
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-26.04
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-26.04-virtualbox
+
+deploy:ubuntu-26.04-virtualbox:
+  <<: *job-vagrant-cloud-provider-upload
+  stage: deploy
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-26.04-virtualbox
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-26.04
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - test:ubuntu-26.04-virtualbox
+
+build:ubuntu-25.10-libvirt:
+  <<: *job-packer-build
+  stage: build
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-25.10-libvirt
+    paths:
+      - packer/*/output-vagrant
+  variables:
+    _BOX: ubuntu-25.10
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+
+test:ubuntu-25.10-libvirt:
+  <<: *job-molecule-test
+  stage: test
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-25.10-libvirt
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-25.10
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-25.10-libvirt
+
+deploy:ubuntu-25.10-libvirt:
+  <<: *job-vagrant-cloud-provider-upload
+  stage: deploy
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-25.10-libvirt
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-25.10
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+  needs:
+    - test:ubuntu-25.10-libvirt
+
+build:ubuntu-25.10-virtualbox:
+  <<: *job-packer-build
+  stage: build
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-25.10-virtualbox
+    paths:
+      - packer/*/output-vagrant
+  variables:
+    _BOX: ubuntu-25.10
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-25.10-libvirt
+
+test:ubuntu-25.10-virtualbox:
+  <<: *job-molecule-test
+  stage: test
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-25.10-virtualbox
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-25.10
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-25.10-virtualbox
+
+deploy:ubuntu-25.10-virtualbox:
+  <<: *job-vagrant-cloud-provider-upload
+  stage: deploy
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-25.10-virtualbox
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-25.10
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - test:ubuntu-25.10-virtualbox
+
+build:ubuntu-24.04-libvirt:
+  <<: *job-packer-build
+  stage: build
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-24.04-libvirt
+    paths:
+      - packer/*/output-vagrant
+  variables:
+    _BOX: ubuntu-24.04
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+
+test:ubuntu-24.04-libvirt:
+  <<: *job-molecule-test
+  stage: test
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-24.04-libvirt
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-24.04
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-24.04-libvirt
+
+deploy:ubuntu-24.04-libvirt:
+  <<: *job-vagrant-cloud-provider-upload
+  stage: deploy
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-24.04-libvirt
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-24.04
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+  needs:
+    - test:ubuntu-24.04-libvirt
+
+build:ubuntu-24.04-virtualbox:
+  <<: *job-packer-build
+  stage: build
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-24.04-virtualbox
+    paths:
+      - packer/*/output-vagrant
+  variables:
+    _BOX: ubuntu-24.04
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-24.04-libvirt
+
+test:ubuntu-24.04-virtualbox:
+  <<: *job-molecule-test
+  stage: test
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-24.04-virtualbox
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-24.04
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-24.04-virtualbox
+
+deploy:ubuntu-24.04-virtualbox:
+  <<: *job-vagrant-cloud-provider-upload
+  stage: deploy
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-24.04-virtualbox
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-24.04
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - test:ubuntu-24.04-virtualbox
+
+build:ubuntu-22.04-libvirt:
+  <<: *job-packer-build
+  stage: build
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-22.04-libvirt
+    paths:
+      - packer/*/output-vagrant
+  variables:
+    _BOX: ubuntu-22.04
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+
+test:ubuntu-22.04-libvirt:
+  <<: *job-molecule-test
+  stage: test
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-22.04-libvirt
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-22.04
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-22.04-libvirt
+
+deploy:ubuntu-22.04-libvirt:
+  <<: *job-vagrant-cloud-provider-upload
+  stage: deploy
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-22.04-libvirt
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-22.04
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+  needs:
+    - test:ubuntu-22.04-libvirt
+
+build:ubuntu-22.04-virtualbox:
+  <<: *job-packer-build
+  stage: build
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-22.04-virtualbox
+    paths:
+      - packer/*/output-vagrant
+  variables:
+    _BOX: ubuntu-22.04
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-22.04-libvirt
+
+test:ubuntu-22.04-virtualbox:
+  <<: *job-molecule-test
+  stage: test
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-22.04-virtualbox
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-22.04
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-22.04-virtualbox
+
+deploy:ubuntu-22.04-virtualbox:
+  <<: *job-vagrant-cloud-provider-upload
+  stage: deploy
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-22.04-virtualbox
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-22.04
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - test:ubuntu-22.04-virtualbox
+
+build:ubuntu-20.04-libvirt:
+  <<: *job-packer-build
+  stage: build
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-20.04-libvirt
+    paths:
+      - packer/*/output-vagrant
+  variables:
+    _BOX: ubuntu-20.04
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+
+test:ubuntu-20.04-libvirt:
+  <<: *job-molecule-test
+  stage: test
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-20.04-libvirt
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-20.04
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-20.04-libvirt
+
+deploy:ubuntu-20.04-libvirt:
+  <<: *job-vagrant-cloud-provider-upload
+  stage: deploy
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-20.04-libvirt
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-20.04
+    _PROVIDER: libvirt
+    _ARCHITECTURE: amd64
+  needs:
+    - test:ubuntu-20.04-libvirt
+
+build:ubuntu-20.04-virtualbox:
+  <<: *job-packer-build
+  stage: build
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-20.04-virtualbox
+    paths:
+      - packer/*/output-vagrant
+  variables:
+    _BOX: ubuntu-20.04
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-20.04-libvirt
+
+test:ubuntu-20.04-virtualbox:
+  <<: *job-molecule-test
+  stage: test
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-20.04-virtualbox
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-20.04
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - build:ubuntu-20.04-virtualbox
+
+deploy:ubuntu-20.04-virtualbox:
+  <<: *job-vagrant-cloud-provider-upload
+  stage: deploy
+  cache:
+    key: $CI_PIPELINE_ID-ubuntu-20.04-virtualbox
+    paths:
+      - packer/*/output-vagrant
+    policy: pull
+  variables:
+    _BOX: ubuntu-20.04
+    _PROVIDER: virtualbox
+    _ARCHITECTURE: amd64
+  needs:
+    - test:ubuntu-20.04-virtualbox
